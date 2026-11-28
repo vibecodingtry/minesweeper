@@ -4,7 +4,7 @@
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
     <meta name="color-scheme" content="dark" />
-    <link rel="icon" href="data:," />
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
     <title>Minesweeper</title>
     <link rel="preconnect" href="https://fonts.googleapis.com" />
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -327,6 +327,27 @@
       .howto ul { margin: 0; padding-left: 20px; color: var(--muted); font-size: .92rem; line-height: 1.65; }
       .howto b { color: var(--text); }
 
+      .music-btn {
+        width: 44px; height: 44px;
+        min-height: 44px;
+        flex: none;
+        border-radius: 50%;
+        border: 1px solid var(--line);
+        background: linear-gradient(180deg, var(--panel), var(--panel-2));
+        color: var(--text);
+        cursor: pointer;
+        display: grid;
+        place-items: center;
+        box-shadow: 0 10px 24px rgba(0,0,0,.5);
+        padding: 0;
+      }
+      .music-btn:hover { filter: brightness(1.2); }
+      .music-btn svg { width: 22px; height: 22px; display: block; }
+      .music-btn .icon-off { display: none; }
+      .music-btn.muted .icon-on { display: none; }
+      .music-btn.muted .icon-off { display: block; }
+      .music-btn.muted { color: var(--muted); }
+
       @media (max-width: 480px) {
         .wrap { padding: 14px 10px 40px; }
         .panel { padding: 12px 10px; }
@@ -340,11 +361,15 @@
   <body>
     <div class="wrap">
       <header class="top">
-        <a class="back-link" href="https://vibecodingtry.github.io/">
+        <a class="back-link" href="index.html">
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 5l-7 7 7 7"/></svg>
           Semua Game
         </a>
         <span class="brand-mini">Arcade Klasik</span>
+        <button type="button" class="music-btn" id="musicBtn" aria-label="Matikan musik latar" aria-pressed="false" title="Musik latar">
+          <svg class="icon-on" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.2 6a9 9 0 0 1 0 12"/></svg>
+          <svg class="icon-off" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M11 5L6 9H3v6h3l5 4z" fill="currentColor" stroke="none"/><path d="M16 9.5l5 5M21 9.5l-5 5"/></svg>
+        </button>
       </header>
 
       <h1 class="title">MINESWEEPER</h1>
@@ -462,6 +487,87 @@
         var timerId = null;
         var flagMode = false;
         var pressing = false;
+
+        // ---------- Musik latar: chiptune asli via WebAudio ----------
+        // Nuansa tegang & minimal, tempo lambat (72 BPM), tangga nada A minor.
+        // Melodi disusun khusus untuk game ini (bukan lagu yang sudah ada).
+        var Music = (function () {
+          var ctx = null, master = null, schedTimer = null;
+          var playing = false, muted = false, autoPaused = false;
+          var step = 0, nextTime = 0;
+          var STEP_DUR = 60 / 72 / 2; // not seperdelapan pada 72 BPM
+          // 32 langkah; 0 = diam. Baris atas melodi utama, bawah bass (tiap 4 langkah).
+          var LEAD = [69,0,64,0, 67,0,64,0, 65,0,62,0, 64,0,0,0,
+                      69,0,64,0, 67,0,71,0, 69,0,67,0, 64,0,0,0];
+          var BASS = [45,0,0,0, 41,0,0,0, 43,0,0,0, 40,0,0,0,
+                      45,0,0,0, 41,0,0,0, 43,0,0,0, 40,0,0,0];
+          function freq(midi) { return 440 * Math.pow(2, (midi - 69) / 12); }
+          function tone(midi, time, dur, type, vol) {
+            var osc = ctx.createOscillator();
+            var g = ctx.createGain();
+            osc.type = type;
+            osc.frequency.value = freq(midi);
+            g.gain.setValueAtTime(0.0001, time);
+            g.gain.exponentialRampToValueAtTime(vol, time + 0.02);
+            g.gain.exponentialRampToValueAtTime(0.0001, time + dur);
+            osc.connect(g); g.connect(master);
+            osc.start(time); osc.stop(time + dur + 0.05);
+          }
+          function scheduleStep(s, time) {
+            if (LEAD[s]) tone(LEAD[s], time, STEP_DUR * 1.8, "square", 0.055);
+            if (BASS[s]) tone(BASS[s], time, STEP_DUR * 3.2, "triangle", 0.11);
+          }
+          function scheduler() {
+            while (nextTime < ctx.currentTime + 0.15) {
+              scheduleStep(step, nextTime);
+              nextTime += STEP_DUR;
+              step = (step + 1) % 32;
+            }
+          }
+          function ensureCtx() {
+            if (ctx) return true;
+            var AC = window.AudioContext || window.webkitAudioContext;
+            if (!AC) return false;
+            ctx = new AC();
+            master = ctx.createGain();
+            master.gain.value = muted ? 0 : 0.9;
+            master.connect(ctx.destination);
+            return true;
+          }
+          return {
+            start: function () {
+              if (playing) { if (ctx && ctx.state === "suspended" && !autoPaused) ctx.resume(); return; }
+              if (!ensureCtx()) return;
+              if (ctx.state === "suspended") ctx.resume();
+              playing = true;
+              autoPaused = false;
+              step = 0;
+              nextTime = ctx.currentTime + 0.06;
+              if (schedTimer) clearInterval(schedTimer);
+              schedTimer = setInterval(scheduler, 40);
+            },
+            stop: function () {
+              playing = false;
+              autoPaused = false;
+              if (schedTimer) { clearInterval(schedTimer); schedTimer = null; }
+              if (ctx && ctx.state === "running") ctx.suspend();
+            },
+            pauseAuto: function () {
+              if (playing && ctx && ctx.state === "running") { autoPaused = true; ctx.suspend(); }
+            },
+            resumeAuto: function () {
+              if (playing && autoPaused && ctx && ctx.state === "suspended") { autoPaused = false; ctx.resume(); }
+            },
+            toggleMute: function () {
+              muted = !muted;
+              if (master && ctx) {
+                master.gain.setTargetAtTime(muted ? 0 : 0.9, ctx.currentTime, 0.03);
+              }
+              return muted;
+            },
+            isMuted: function () { return muted; }
+          };
+        })();
 
         function pad3(n) {
           n = Math.max(-99, Math.min(999, n));
@@ -642,6 +748,7 @@
         function gameOver(hitCell) {
           over = true;
           stopTimer();
+          Music.stop();
           revealAllMines(hitCell);
           setFace("dead");
           statusEl.className = "status show lose";
@@ -653,6 +760,7 @@
           over = true;
           won = true;
           stopTimer();
+          Music.stop();
           // Tandai semua ranjau dengan bendera
           cells.forEach(function (cell) {
             if (cell.mine && !cell.flag) { cell.flag = true; flags++; renderCell(cell); }
@@ -725,6 +833,7 @@
           var r = parseInt(cell.el.dataset.r, 10);
           var c = parseInt(cell.el.dataset.c, 10);
           if (flagMode) { toggleFlag(cell); return; }
+          Music.start();
           openCell(r, c);
         });
 
@@ -736,10 +845,23 @@
             level = btn.dataset.level;
             cfg = LEVELS[level];
             newGame();
+            Music.start();
           });
         });
-        document.getElementById("newGame").addEventListener("click", newGame);
-        faceBtn.addEventListener("click", newGame);
+        document.getElementById("newGame").addEventListener("click", function () { newGame(); Music.start(); });
+        faceBtn.addEventListener("click", function () { newGame(); Music.start(); });
+
+        // ---------- Tombol mute & jeda otomatis ----------
+        var musicBtn = document.getElementById("musicBtn");
+        musicBtn.addEventListener("click", function () {
+          var m = Music.toggleMute();
+          musicBtn.classList.toggle("muted", m);
+          musicBtn.setAttribute("aria-pressed", m ? "true" : "false");
+          musicBtn.setAttribute("aria-label", m ? "Nyalakan musik latar" : "Matikan musik latar");
+        });
+        document.addEventListener("visibilitychange", function () {
+          if (document.hidden) Music.pauseAuto(); else Music.resumeAuto();
+        });
 
         function setMode(flag) {
           flagMode = flag;
